@@ -2,6 +2,17 @@
 
 All notable changes to eMCP land here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and eMCP follows [Semantic Versioning](https://semver.org/).
 
+## [2.6.1]
+
+### Fixed
+
+- `python-execute` returning "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock" on rootless-docker installs where the socket's group ownership isn't the operator's primary GID (different `dockerd-rootless-setuptool.sh` versions chown the socket differently — some use the operator's primary GID, others use a subgid that's opaque inside the container's user namespace). v2.6.0's `group_add: ["0"]` workaround only matched the first pattern and silently failed on the second.
+
+### Changed
+
+- `mcp-server` now runs as container UID 0 (`user: "0:0"` in `compose.yaml`) instead of the Dockerfile's `USER emcp`. Under rootless docker, container UID 0 maps to the host operator UID — i.e., the rootless docker socket's *owner* — so the `srw` owner permission applies directly regardless of whichever subgid the rootless installer chose. **This is NOT host root**: the userns guarantee from rootless docker holds, and the practical blast radius (operator-user privileges on the host) is unchanged from v2.6.0. Every other hardening on mcp-server stays: `cap_drop: ALL`, `no-new-privileges:true`, `read_only: true`, default seccomp.
+- `docs/SECURITY.md` Rule 14 #2 split the way Rule 14 #1 was in v2.6.0: "MUST run with a non-root container user wherever feasible," with the rootless carve-out for mcp-server explicitly documented and bounded to that single service. Every other compose service (mcp-worker, postgres, redis, searxng, migrate, caddy) retains its Dockerfile-default non-root user — `scripts/install.test.sh` asserts the carve-out is scoped.
+
 ## [2.6.0]
 
 ### Changed

@@ -369,8 +369,8 @@ Every compose service enforces:
 
 | Control | Mechanism | Where |
 |---|---|---|
-| No daemon-socket exposure (#1) | compose never mounts `docker.sock` | `compose.yaml`; asserted by `install.test.sh` |
-| Non-root container user (#2) | `USER emcp` (uid 10001) in `Dockerfile` | Caddy retains container-root under userns |
+| No rootful daemon-socket exposure (#1, split) | rootful `/var/run/docker.sock` HOST path forbidden everywhere; rootless socket mounted only into `mcp-server` for python-execute | `compose.yaml`; asserted by `install.test.sh`. See `docs/SECURITY.md` Rule 14 #1 + Rule 15. |
+| Non-root container user (#2, scoped) | `USER emcp` (uid 10001) in `Dockerfile` for every service except `mcp-server`; `mcp-server` runs as container UID 0 (which maps to the host operator under rootless docker, NOT host root) so the bundled docker CLI can talk to the bind-mounted socket regardless of the rootless installer's group choice. Caddy retains container-root under userns. | `compose.yaml` `user:` overrides; Rule 14 #2's rootless carve-out documented in `docs/SECURITY.md` |
 | Cap drop ALL + minimal add (#3) | `cap_drop: [ALL]` + per-service `cap_add` | every service |
 | No new privileges (#4) | `security_opt: [no-new-privileges:true]` | every service |
 | Network plane split (#5) | `emcp_data` is `internal: true`; postgres/redis only | named networks |
