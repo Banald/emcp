@@ -238,6 +238,20 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+    # python-execute (docs/SECURITY.md Rule 15) drives the host's existing
+    # rootless docker daemon to spawn sandbox containers as siblings of
+    # mcp-server. The socket is bind-mounted ONLY into mcp-server (no other
+    # service touches it). group_add ["0"] gives UID 10001 supplementary
+    # group access so the rootless socket (mode 0660, owned by container
+    # GID 0 after userns translation) is readable without dropping the
+    # USER emcp hardening. install.sh writes EMCP_DOCKER_SOCKET to .env
+    # (resolved from $XDG_RUNTIME_DIR at install time); the :?... form
+    # fails compose-up loudly if the operator removed it manually rather
+    # than silently mounting the wrong path.
+    group_add:
+      - "0"
+    volumes:
+      - "${EMCP_DOCKER_SOCKET:?EMCP_DOCKER_SOCKET must be set in .env; install.sh resolves it from XDG_RUNTIME_DIR}:/var/run/docker.sock:rw"
     command: ["node", "dist/index.js"]
     environment:
       NODE_ENV: production
@@ -272,6 +286,12 @@ services:
       EMCP_PROXY_FAILURE_COOLDOWN_MS: ${EMCP_PROXY_FAILURE_COOLDOWN_MS:-60000}
       EMCP_PROXY_MAX_RETRIES_PER_REQUEST: ${EMCP_PROXY_MAX_RETRIES_PER_REQUEST:-3}
       EMCP_PROXY_CONNECT_TIMEOUT_MS: ${EMCP_PROXY_CONNECT_TIMEOUT_MS:-10000}
+      # python-execute (docs/SECURITY.md Rule 15) — the bundled docker CLI
+      # talks to the rootless socket bind-mounted just above. Defaults
+      # match the released sandbox image; override either via .env.
+      DOCKER_HOST: unix:///var/run/docker.sock
+      EMCP_PYTHON_SANDBOX_RUNTIME: ${EMCP_PYTHON_SANDBOX_RUNTIME:-docker}
+      EMCP_PYTHON_SANDBOX_IMAGE: ${EMCP_PYTHON_SANDBOX_IMAGE:-ghcr.io/${EMCP_GHCR_OWNER:-banald}/python-sandbox:${EMCP_IMAGE_TAG:-latest}}
     secrets:
       - postgres_password
       - api_key_hmac_secret

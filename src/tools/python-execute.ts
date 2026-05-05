@@ -143,9 +143,10 @@ const tool: ToolDefinition<typeof inputSchema, typeof outputSchema> = {
             {
               type: 'text',
               text:
-                `Python sandbox runtime "${config.pythonSandboxRuntime}" is not installed on the server. ` +
-                `Install it (Debian/Ubuntu: \`sudo apt-get install -y podman\`; Fedora/RHEL: \`sudo dnf install -y podman\`) ` +
-                `and restart the eMCP server. Underlying error: ${result.stderr}`,
+                `Python sandbox runtime "${config.pythonSandboxRuntime}" is not reachable from inside the mcp-server container. ` +
+                `If you're running the standard compose deployment, check that EMCP_DOCKER_SOCKET points at the host's rootless docker socket and that compose.yaml bind-mounts it onto mcp-server. ` +
+                `If you're running bare-metal, install the matching runtime on the host. ` +
+                `Underlying error: ${result.stderr}`,
             },
           ],
           structuredContent: structured,

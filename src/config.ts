@@ -141,10 +141,11 @@ const envSchema = z.object({
   EMCP_PROXY_CONNECT_TIMEOUT_MS: integer(1_000, 60_000).default(10_000),
   // Python-execute sandbox (docs/SECURITY.md Rule 15). The `python-execute`
   // tool drives one of these container runtimes and runs the operator's
-  // pre-built image on every invocation. Defaults match the install path:
-  // `bash scripts/build-python-sandbox.sh` produces python-sandbox:latest
-  // via podman.
-  EMCP_PYTHON_SANDBOX_RUNTIME: z.enum(['podman', 'docker']).default('podman'),
+  // pre-built image on every invocation. Defaults to docker (the runtime
+  // mcp-server's container already talks to via the rootless socket bind
+  // mounted in compose.yaml); operators who prefer podman can opt in by
+  // setting EMCP_PYTHON_SANDBOX_RUNTIME=podman.
+  EMCP_PYTHON_SANDBOX_RUNTIME: z.enum(['podman', 'docker']).default('docker'),
   EMCP_PYTHON_SANDBOX_IMAGE: z.string().min(1).default('python-sandbox:latest'),
 });
 
