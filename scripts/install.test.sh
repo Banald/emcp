@@ -287,12 +287,24 @@ if printf '%s\n' "$mcp_server_block" \
 else
     say_fail "mcp-server is missing the EMCP_DOCKER_SOCKET bind mount"
 fi
-if printf '%s\n' "$mcp_server_block" | grep -qE '^ *group_add:' \
-   && printf '%s\n' "$mcp_server_block" | grep -qE '^ *- *"?0"?'; then
-    say_pass "mcp-server has group_add: [\"0\"] for rootless-socket access"
+if printf '%s\n' "$mcp_server_block" | grep -qE '^ *user: *"?0(:0)?"?'; then
+    say_pass "mcp-server runs as container UID 0 for rootless-socket access (Rule 14 #2 carve-out)"
 else
-    say_fail "mcp-server is missing group_add: [\"0\"] (rootless socket would be unreadable from UID 10001)"
+    say_fail "mcp-server is missing user: \"0:0\" (rootless socket would be unreadable across operators)"
 fi
+# Anti-regression: only mcp-server uses user: "0:0". Every other compose
+# service must keep the Dockerfile's non-root user.
+for svc in postgres redis searxng migrate mcp-worker caddy; do
+    block="$(awk -v s="$svc" '
+        $0 ~ "^  " s ":" { inside = 1; next }
+        inside && /^  [a-z]/ { inside = 0 }
+        inside { print }
+    ' "$COMPOSE_YAML")"
+    if printf '%s\n' "$block" | grep -qE '^ *user: *"?0(:0)?"?'; then
+        say_fail "$svc runs as container UID 0 (only mcp-server may, for socket access)"
+    fi
+done
+say_pass "only mcp-server runs as container UID 0 (Rule 14 #2 carve-out scope)"
 if printf '%s\n' "$mcp_server_block" | grep -qE '^ *DOCKER_HOST: *unix:///var/run/docker\.sock'; then
     say_pass "mcp-server sets DOCKER_HOST to the bind-mounted rootless socket"
 else
