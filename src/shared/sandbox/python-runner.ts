@@ -190,11 +190,12 @@ export async function runPython(opts: RunPythonOpts): Promise<SandboxResult> {
     category = 'timeout';
   } else if (exit_code === 0) {
     category = 'success';
-  } else if (exit_code === 125 && /^Error: /m.test(stderrText) && stdout.toString() === '') {
-    // podman / docker emits "Error: ..." to stderr and exits 125 when the
-    // image can't be resolved or the container can't be created. The user's
-    // python never ran, so this is a tool-config failure rather than a
-    // code error.
+  } else if (exit_code === 125 && stdout.toString() === '') {
+    // podman / docker exit 125 when the container can't be created — image
+    // missing, daemon connect issues, etc. — and the user's python never
+    // got to run, so stdout is empty. Treat as a tool-config failure
+    // rather than a code error. (Empty-stdout filter avoids mis-classifying
+    // a legitimate `sys.exit(125)` after some `print(...)`.)
     category = 'runtime-failed-to-start';
   } else {
     category = 'code-error';

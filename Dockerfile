@@ -38,7 +38,7 @@ ENV NODE_ENV=production \
 # mcp-server. We install ONLY the client binary from the upstream static
 # tarball — no daemon, no buildx, no compose plugin. See docs/SECURITY.md
 # Rule 15 for the threat-model trade-off.
-ARG DOCKER_CLI_VERSION=27.5.1
+ARG DOCKER_CLI_VERSION=29.4.2
 RUN apt-get update \
     && apt-get install -y --no-install-recommends tini ca-certificates curl \
     && curl -fsSL "https://download.docker.com/linux/static/stable/x86_64/docker-${DOCKER_CLI_VERSION}.tgz" \
