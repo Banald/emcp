@@ -26,7 +26,7 @@ import {
 import type { ToolContext } from '../shared/tools/types.ts';
 import tool, { __setRunnerForTesting } from './python-execute.ts';
 
-const RUNTIME = process.env.EMCP_PYTHON_SANDBOX_RUNTIME ?? 'podman';
+const RUNTIME = process.env.EMCP_PYTHON_SANDBOX_RUNTIME ?? 'docker';
 const IMAGE = process.env.EMCP_PYTHON_SANDBOX_IMAGE ?? 'python-sandbox:latest';
 
 const makeCtx = (overrides: Record<string, unknown> = {}): ToolContext =>
@@ -70,8 +70,9 @@ before(() => {
   if (v.status !== 0) {
     throw new Error(
       `python-execute tests require "${RUNTIME}" on PATH (exit ${v.status}). ` +
-        `Install it (Debian/Ubuntu: sudo apt-get install -y podman; ` +
-        `Fedora/RHEL: sudo dnf install -y podman).`,
+        `Install the docker CLI on this host (CI does this in the workflow; ` +
+        `locally on Fedora the dev box ships podman, set EMCP_PYTHON_SANDBOX_RUNTIME=podman ` +
+        `to run the tests against it).`,
     );
   }
   const inspect = spawnSync(RUNTIME, ['image', 'inspect', IMAGE], {
@@ -480,9 +481,9 @@ describe('python-execute tool-config error mapping', () => {
       const ctx = makeCtx();
       const result = await callHandler({ code: 'print(1)' }, ctx);
       assert.equal(result.isError, true);
-      assert.match(textOf(result), /not installed/i);
-      assert.match(textOf(result), /apt-get install/);
-      assert.match(textOf(result), /dnf install/);
+      assert.match(textOf(result), /not reachable/i);
+      assert.match(textOf(result), /EMCP_DOCKER_SOCKET/);
+      assert.match(textOf(result), /bare-metal/);
       const errorFn = (ctx.logger as unknown as { error: ReturnType<typeof mock.fn> }).error;
       assert.equal(errorFn.mock.callCount(), 1);
     } finally {

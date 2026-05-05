@@ -89,19 +89,14 @@ jobs:
         run: npm run lint
       - name: Typecheck
         run: npm run typecheck
-      - name: Install podman (python-execute sandbox runtime)
-        # The python-execute test gate requires a working podman + the
-        # python-sandbox:latest image. Both are runtime concerns, not test
-        # framework concerns — see docs/SECURITY.md Rule 15. Install + build
-        # before `npm run test:coverage` so the unit gate can exercise real
-        # network/fs isolation rather than mocked argv shape only.
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends podman
-          podman --version
-      - name: Build python-sandbox image
-        # Builds python-sandbox:latest from infra/python-sandbox/. ~2 min
-        # (pip resolves numpy/pandas/scipy/sympy/matplotlib/scikit-learn).
+      - name: Build python-sandbox image (docker)
+        # The python-execute test gate requires the python-sandbox:latest
+        # image present locally so the runner's `docker run --user 65534
+        # ... python3 -u -` invocations against it can exercise real
+        # network/fs isolation. The runner uses the GHA-provided rootful
+        # docker (fine for build + run; the runtime semantics we test are
+        # the container flags, not the daemon's mode). ~2 min build (pip
+        # resolves numpy/pandas/scipy/sympy/matplotlib/scikit-learn).
         run: bash scripts/build-python-sandbox.sh
       - name: Test with coverage
         run: npm run test:coverage
@@ -194,17 +189,6 @@ jobs:
           # an ephemeral CI runner the sysctl disable is simpler and
           # scoped to this job's VM (see upstream rootlesskit docs).
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Install podman (python-execute sandbox runtime)
-        # install.sh hard-fails if podman is missing (docs/SECURITY.md
-        # Rule 15). The phase_pull_python_sandbox step in this e2e will
-        # try to `podman pull ghcr.io/banald/python-sandbox:vX.Y.Z`; on
-        # bootstrap (image not yet pushed) it falls back to a local build
-        # via scripts/build-python-sandbox.sh, which adds ~2 min to this
-        # job but exercises the fallback path the same way an air-gapped
-        # operator would experience it.
-        run: |
-          sudo apt-get install -y --no-install-recommends podman
-          podman --version
       - name: Stop the runner's rootful daemon
         run: |
           # GHA's rootful docker.service holds /var/run/docker.sock; we

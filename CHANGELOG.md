@@ -2,6 +2,22 @@
 
 All notable changes to eMCP land here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and eMCP follows [Semantic Versioning](https://semver.org/).
 
+## [2.6.0]
+
+### Changed
+
+- `python-execute` now drives the host's existing **rootless docker daemon** instead of a separate podman runtime. v2.5.0's architecture had a fatal gap: `mcp-server` runs inside a docker container, so the runner's `spawn('podman', ...)` looked for a binary inside that container rather than on the host, and every tool call returned `runtime-not-installed`. v2.6.0 ships the docker CLI inside the eMCP image, scoped-bind-mounts the rootless docker socket onto `mcp-server` only (no other service touches it), and adds `group_add: ["0"]` so UID 10001 can read the socket via supplementary GID 0. Sandbox containers now spawn as siblings of `mcp-server` on the same rootless daemon — every Rule 15 isolation flag carries over verbatim.
+- `EMCP_PYTHON_SANDBOX_RUNTIME` default flipped from `podman` to `docker`. Operators who prefer podman can still set it explicitly; the runner accepts either.
+- `install.sh` no longer requires podman. Dropped the podman preflight, the `EMCP_SKIP_PODMAN_CHECK` escape hatch, and the install-time recommendation to add a second runtime. The bootstrap is back to the rootless-docker dependencies that v2.4.0 documented.
+- `phase_pull_python_sandbox` now pulls via `docker pull` against the rootless daemon. The image is the same `ghcr.io/banald/python-sandbox:vX.Y.Z` artifact released by the workflow — runtime-agnostic OCI bytes.
+- `EMCP_DOCKER_SOCKET` env var (default `${XDG_RUNTIME_DIR}/docker.sock`, resolved at install time) is written into `.env` and bound into `mcp-server`. Listed in `EMCP_MANAGED_ENV_KEYS` so reconfigure preserves operator overrides.
+- `docs/SECURITY.md` Rule 14 #1 split into two rules: "MUST NOT mount a rootful container-runtime socket" (unconditional) and "MAY mount a rootless docker socket into `mcp-server` only," with explicit blast-radius accounting (operator-user privileges on host, not host root). Rule 15 daemon-sharing paragraph rewritten to describe the trade-off honestly.
+- CI's `ci`, `ci-rootless`, and the matching `ci` job in `release.yml` no longer install podman. The python-execute test gate runs the sandbox image build via the runner's existing docker.
+
+### Removed
+
+- `EMCP_SKIP_PODMAN_CHECK` env var, `check_podman` preflight function, `remediation_install_podman` helper, `suggest_podman_install` helper. None of them have replacements — the rootless docker daemon is the only runtime we now depend on, and the existing `check_docker_daemon` already validates it.
+
 ## [2.5.0]
 
 ### Added

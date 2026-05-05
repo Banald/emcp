@@ -18,7 +18,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 DOCKERFILE_DIR="$REPO_ROOT/infra/python-sandbox"
 
-RUNTIME="${EMCP_PYTHON_SANDBOX_RUNTIME:-podman}"
+RUNTIME="${EMCP_PYTHON_SANDBOX_RUNTIME:-docker}"
 IMAGE="${EMCP_PYTHON_SANDBOX_IMAGE:-python-sandbox:latest}"
 
 if ! command -v "$RUNTIME" >/dev/null 2>&1; then

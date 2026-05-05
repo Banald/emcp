@@ -30,7 +30,7 @@ The `--all` flag is mandatory: it reports 0% for files that have no tests at all
 
 Unit tests **must** be runnable without Docker, network, or any external services. Integration tests use Testcontainers (real Postgres + Redis in disposable containers).
 
-**Exception: `python-execute`.** The unit gate requires `podman` on `PATH` and the `python-sandbox:latest` image to be built. The tool's security properties — network isolation, read-only root filesystem, code-not-on-argv — only have meaning against a real container runtime, so we deliberately exercise them in the unit gate rather than only in integration. Build once with:
+**Exception: `python-execute`.** The unit gate requires `docker` on `PATH` (or `podman`, if the contributor environment ships podman and `EMCP_PYTHON_SANDBOX_RUNTIME=podman` is exported — the runner accepts either). It also requires the `python-sandbox:latest` image present locally. The tool's security properties — network isolation, read-only root filesystem, code-not-on-argv — only have meaning against a real container runtime, so we deliberately exercise them in the unit gate rather than only in integration. Build once with:
 
 ```bash
 bash scripts/build-python-sandbox.sh    # or: npm run sandbox:build

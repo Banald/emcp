@@ -32,8 +32,22 @@ ENV NODE_ENV=production \
     EMCP_BIND_HOST=0.0.0.0 \
     EMCP_PORT=3000
 
+# Pinned docker CLI version. The CLI talks to the host's rootless docker
+# daemon via the bind-mounted socket (compose.yaml mcp-server volumes) so
+# the python-execute tool can spawn sandbox containers as siblings of
+# mcp-server. We install ONLY the client binary from the upstream static
+# tarball — no daemon, no buildx, no compose plugin. See docs/SECURITY.md
+# Rule 15 for the threat-model trade-off.
+ARG DOCKER_CLI_VERSION=29.4.2
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends tini \
+    && apt-get install -y --no-install-recommends tini ca-certificates curl \
+    && curl -fsSL "https://download.docker.com/linux/static/stable/x86_64/docker-${DOCKER_CLI_VERSION}.tgz" \
+        -o /tmp/docker.tgz \
+    && tar -xzf /tmp/docker.tgz -C /tmp docker/docker \
+    && install -o root -g root -m 0755 /tmp/docker/docker /usr/local/bin/docker \
+    && rm -rf /tmp/docker /tmp/docker.tgz \
+    && apt-get purge -y curl \
+    && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/* \
     # Strip the bundled npm CLI from the runtime image. The production
     # entrypoint is `node dist/...`; npm + npx + corepack are never
