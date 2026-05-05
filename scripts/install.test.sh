@@ -150,10 +150,12 @@ if command -v shellcheck >/dev/null 2>&1; then
         say_fail "shellcheck preflight-rootless.sh"
     fi
 fi
-# Preflight must cover each of the v2 preconditions.
+# Preflight must cover each of the v2 preconditions. v2.6.0 dropped
+# check_podman — the rootless docker daemon is now the only runtime we
+# depend on, and check_docker_daemon already validates it.
 for probe in 'check_not_root' 'check_platform' 'check_kernel' \
              'check_packages' 'check_subid_ranges' 'check_apparmor_userns' \
-             'check_linger' 'check_docker_daemon' 'check_podman'; do
+             'check_linger' 'check_docker_daemon'; do
     if grep -qE "^${probe}\(\)" "$PREFLIGHT_SH"; then
         continue
     fi
@@ -163,29 +165,13 @@ done
 if [ -z "${preflight_funcs_fail:-}" ]; then
     say_pass "preflight-rootless.sh defines every v2 precondition check"
 fi
-# main() must invoke check_podman alongside the docker checks so the
-# python-execute tool's runtime dep is enforced at preflight.
-if grep -qE '^[[:space:]]+check_podman$' "$PREFLIGHT_SH"; then
-    say_pass "preflight-rootless.sh main() calls check_podman"
+# Anti-regression: v2.6.0 removed the podman dependency. None of the
+# podman checks, helpers, or escape hatches should still be referenced.
+if grep -qE 'check_podman|remediation_install_podman|suggest_podman_install|EMCP_SKIP_PODMAN_CHECK' \
+        "$PREFLIGHT_SH" "$INSTALL_SH"; then
+    say_fail "podman scaffolding still referenced after v2.6.0 cleanup"
 else
-    say_fail "preflight-rootless.sh main() does not call check_podman"
-fi
-# The podman remediation must cover both Debian and Fedora explicitly,
-# since those are the named-supported families.
-if grep -qE 'apt-get install -y podman' "$PREFLIGHT_SH" \
-   && grep -qE 'dnf install -y podman' "$PREFLIGHT_SH"; then
-    say_pass "preflight-rootless.sh has Debian + Fedora podman remediation"
-else
-    say_fail "preflight-rootless.sh missing Debian or Fedora podman install line"
-fi
-# install.sh must enforce podman in phase_preflight too, with the same
-# EMCP_SKIP_PODMAN_CHECK escape hatch.
-if grep -qE 'command -v podman' "$INSTALL_SH" \
-   && grep -qE 'EMCP_SKIP_PODMAN_CHECK' "$INSTALL_SH" \
-   && grep -qE 'suggest_podman_install' "$INSTALL_SH"; then
-    say_pass "install.sh enforces podman in phase_preflight (with EMCP_SKIP_PODMAN_CHECK bypass)"
-else
-    say_fail "install.sh does not enforce podman / suggest_podman_install / EMCP_SKIP_PODMAN_CHECK"
+    say_pass "no podman scaffolding remains in install.sh / preflight-rootless.sh (v2.6.0)"
 fi
 # install.sh must define phase_rootless_preflight and call it before
 # phase_preflight inside main(). awk scans the main() function body
@@ -270,11 +256,69 @@ if grep -qE 'privileged: *true|seccomp=unconfined|apparmor=unconfined' "$COMPOSE
 else
     say_pass "no privileged/unconfined security_opt in compose.yaml (OWASP #6)"
 fi
-# Anti-regression: no docker socket is ever bind-mounted.
-if grep -qE '/var/run/docker\.sock|docker\.sock' "$COMPOSE_YAML"; then
-    say_fail "compose.yaml references /var/run/docker.sock (OWASP #1 violation)"
+# Anti-regression for OWASP #1 (docs/SECURITY.md Rule 14 #1, post-v2.6.0):
+#   - Never mount the rootful host socket (/var/run/docker.sock as a HOST
+#     path — that's the host-root-equivalent socket).
+#   - The rootless socket MAY be bind-mounted into mcp-server only, sourced
+#     from EMCP_DOCKER_SOCKET (resolved from $XDG_RUNTIME_DIR by install.sh).
+#     The container path must be /var/run/docker.sock so the bundled docker
+#     CLI finds it via its default DOCKER_HOST.
+#   - No other compose service may reference docker.sock at all.
+#
+# (1) Reject the rootful host path appearing as a SOURCE in any volume
+# spec. The container-path side of the mount IS /var/run/docker.sock by
+# convention, so we must not match the literal string globally.
+if grep -qE '"/var/run/docker\.sock:|^[[:space:]]*-[[:space:]]+/var/run/docker\.sock:' "$COMPOSE_YAML"; then
+    say_fail "compose.yaml mounts the rootful host socket (/var/run/docker.sock as SOURCE) — OWASP #1 violation"
 else
-    say_pass "no docker.sock reference in compose.yaml (OWASP #1)"
+    say_pass "no rootful /var/run/docker.sock host-path mount in compose.yaml (OWASP #1)"
+fi
+
+# (2) The mcp-server service MUST mount EMCP_DOCKER_SOCKET (the rootless
+# socket) and gain group_add ["0"] so the bundled docker CLI can talk to it.
+mcp_server_block="$(awk '
+    /^  mcp-server:/ { inside = 1; next }
+    inside && /^  [a-z]/ { inside = 0 }
+    inside { print }
+' "$COMPOSE_YAML")"
+if printf '%s\n' "$mcp_server_block" \
+        | grep -qE '\$\{EMCP_DOCKER_SOCKET[^}]*\}:/var/run/docker\.sock'; then
+    say_pass "mcp-server bind-mounts \${EMCP_DOCKER_SOCKET}:/var/run/docker.sock (Rule 15)"
+else
+    say_fail "mcp-server is missing the EMCP_DOCKER_SOCKET bind mount"
+fi
+if printf '%s\n' "$mcp_server_block" | grep -qE '^ *group_add:' \
+   && printf '%s\n' "$mcp_server_block" | grep -qE '^ *- *"?0"?'; then
+    say_pass "mcp-server has group_add: [\"0\"] for rootless-socket access"
+else
+    say_fail "mcp-server is missing group_add: [\"0\"] (rootless socket would be unreadable from UID 10001)"
+fi
+if printf '%s\n' "$mcp_server_block" | grep -qE '^ *DOCKER_HOST: *unix:///var/run/docker\.sock'; then
+    say_pass "mcp-server sets DOCKER_HOST to the bind-mounted rootless socket"
+else
+    say_fail "mcp-server is missing DOCKER_HOST=unix:///var/run/docker.sock"
+fi
+
+# (3) No service OTHER than mcp-server may reference docker.sock. Walk
+# every other service block and assert it's clean.
+for svc in postgres redis searxng migrate mcp-worker caddy; do
+    block="$(awk -v s="$svc" '
+        $0 ~ "^  " s ":" { inside = 1; next }
+        inside && /^  [a-z]/ { inside = 0 }
+        inside { print }
+    ' "$COMPOSE_YAML")"
+    if printf '%s\n' "$block" | grep -qE 'docker\.sock|EMCP_DOCKER_SOCKET'; then
+        say_fail "$svc references docker.sock or EMCP_DOCKER_SOCKET (only mcp-server may)"
+    fi
+done
+say_pass "only mcp-server references docker.sock / EMCP_DOCKER_SOCKET (Rule 14 #1 carve-out scope)"
+
+# (4) install.sh must populate EMCP_DOCKER_SOCKET in the .env writer block
+# so compose.yaml's :? fail-fast doesn't bite operators on first up.
+if grep -qE '^EMCP_DOCKER_SOCKET=\$\{?XDG_RUNTIME_DIR' "$INSTALL_SH"; then
+    say_pass "install.sh writes EMCP_DOCKER_SOCKET to .env (resolved from XDG_RUNTIME_DIR)"
+else
+    say_fail "install.sh .env block missing EMCP_DOCKER_SOCKET"
 fi
 
 # ---- 4f. compose hardening: read_only rootfs + /tmp tmpfs (v2) -----------
@@ -812,29 +856,32 @@ if grep -cE '^[[:space:]]*phase_pull_python_sandbox$' "$INSTALL_SH" | awk '{exit
 else
     say_fail "phase_pull_python_sandbox only wired into one entry point"
 fi
-# It must podman-pull the IMAGE_TAG-pinned ghcr.io path and fall back to a
-# local build on pull failure.
-if grep -qE 'podman pull "?\$image"?|podman pull \$image' "$INSTALL_SH" \
+# v2.6.0: phase_pull_python_sandbox uses the host's existing rootless
+# docker daemon. Must pull the IMAGE_TAG-pinned ghcr.io path; any pull
+# failure falls back to scripts/build-python-sandbox.sh.
+if grep -qE 'docker pull "?\$image"?|docker pull \$image' "$INSTALL_SH" \
    && grep -qE 'ghcr\.io/banald/python-sandbox:\$\{?IMAGE_TAG\}?' "$INSTALL_SH" \
    && grep -qE 'build-python-sandbox\.sh' "$INSTALL_SH"; then
-    say_pass "phase_pull_python_sandbox pulls the pinned tag with local-build fallback"
+    say_pass "phase_pull_python_sandbox docker-pulls the pinned tag with local-build fallback"
 else
-    say_fail "phase_pull_python_sandbox missing pull, pinned tag, or build-script fallback"
+    say_fail "phase_pull_python_sandbox missing docker pull, pinned tag, or build-script fallback"
 fi
-# .env writer must persist EMCP_PYTHON_SANDBOX_RUNTIME + EMCP_PYTHON_SANDBOX_IMAGE
-if grep -qE '^EMCP_PYTHON_SANDBOX_RUNTIME=podman' "$INSTALL_SH" \
+# .env writer must persist EMCP_PYTHON_SANDBOX_RUNTIME + EMCP_PYTHON_SANDBOX_IMAGE.
+# v2.6.0: default runtime is docker.
+if grep -qE '^EMCP_PYTHON_SANDBOX_RUNTIME=docker' "$INSTALL_SH" \
    && grep -qE '^EMCP_PYTHON_SANDBOX_IMAGE=ghcr\.io/banald/python-sandbox:\$\{?IMAGE_TAG\}?' "$INSTALL_SH"; then
-    say_pass "install.sh writes EMCP_PYTHON_SANDBOX_RUNTIME + EMCP_PYTHON_SANDBOX_IMAGE into .env"
+    say_pass "install.sh writes EMCP_PYTHON_SANDBOX_RUNTIME=docker + EMCP_PYTHON_SANDBOX_IMAGE into .env"
 else
     say_fail "install.sh .env block missing EMCP_PYTHON_SANDBOX_RUNTIME / EMCP_PYTHON_SANDBOX_IMAGE"
 fi
-# Both keys must be in EMCP_MANAGED_ENV_KEYS so reconfigure preserves operator
-# overrides correctly (i.e. doesn't drop them or duplicate them).
+# All sandbox-related keys must be in EMCP_MANAGED_ENV_KEYS so reconfigure
+# preserves operator overrides correctly. v2.6.0 added EMCP_DOCKER_SOCKET.
 if grep -qE '^[[:space:]]*EMCP_PYTHON_SANDBOX_RUNTIME$' "$INSTALL_SH" \
-   && grep -qE '^[[:space:]]*EMCP_PYTHON_SANDBOX_IMAGE$' "$INSTALL_SH"; then
-    say_pass "EMCP_PYTHON_SANDBOX_{RUNTIME,IMAGE} listed in EMCP_MANAGED_ENV_KEYS"
+   && grep -qE '^[[:space:]]*EMCP_PYTHON_SANDBOX_IMAGE$' "$INSTALL_SH" \
+   && grep -qE '^[[:space:]]*EMCP_DOCKER_SOCKET$' "$INSTALL_SH"; then
+    say_pass "EMCP_PYTHON_SANDBOX_{RUNTIME,IMAGE} + EMCP_DOCKER_SOCKET listed in EMCP_MANAGED_ENV_KEYS"
 else
-    say_fail "EMCP_PYTHON_SANDBOX_{RUNTIME,IMAGE} missing from EMCP_MANAGED_ENV_KEYS"
+    say_fail "Sandbox env keys missing from EMCP_MANAGED_ENV_KEYS"
 fi
 
 # ---- 9. health wait progress + jq fallback (H3, L1) -----------------------
