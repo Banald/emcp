@@ -214,7 +214,7 @@ jobs:
         # OWASP #13 — keyless image signing via the workflow's OIDC
         # identity. Installs only the cosign binary; no long-lived keys
         # ever live in the repo or as a secret.
-        uses: sigstore/cosign-installer@cad07c2e89fa2edd6e2d7bab4c1aa38e53f76003 # v4.1.1
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
       - name: Sign the image with cosign
         env:
           IMAGE: ${{ steps.image.outputs.name }}
@@ -316,7 +316,7 @@ jobs:
           provenance: mode=max
           sbom: true
       - name: Install cosign
-        uses: sigstore/cosign-installer@cad07c2e89fa2edd6e2d7bab4c1aa38e53f76003 # v4.1.1
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
       - name: Sign the image with cosign
         env:
           IMAGE: ${{ steps.image.outputs.name }}
